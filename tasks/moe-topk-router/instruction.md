@@ -1,0 +1,5 @@
+Implement `run(logits)` in `/work/kernel.py` for contiguous FP32 GPU logits `[T,E]`. Split each row into four consecutive, equal-size groups. Apply sigmoid elementwise. Rank groups by the sum of their two largest sigmoid scores, retain the two best groups, then select the four highest scores across those groups combined (not two per group). Inputs have no selection ties.
+
+Return `(probs, mask)` on the input device, both `[T,E]`: `mask` is boolean and true exactly at the four selected experts. `probs` is FP32, zero elsewhere; divide the four selected sigmoid scores by their sum, then multiply by 1.5. No auxiliary loss scores. Optimize `(T,E)=(256,32),(2048,64)`. The first profile contains an isolated high logit in a losing group. Expert IDs vary by token in both profiles.
+
+Match the mask exactly and weights with `rtol=1e-5, atol=0`. The measured baseline is eager PyTorch sigmoid, grouped top-k and scatter. Fresh inputs are used for correctness and timing. Do not mutate inputs or cache answers. Correct outputs earn `s/(1+s)` for geometric mean median speedup `s`, else zero. Only change files under `/work`.

@@ -32,6 +32,12 @@ def interleaved_kv(q, k, v):
     return F.scaled_dot_product_attention(q.transpose(1, 2), k, v, is_causal=True).transpose(1, 2)
 
 
+def global_router(logits):
+    weights, ids = logits.sigmoid().topk(4)
+    probs = torch.zeros_like(logits).scatter_(1, ids, 1.5 * weights / weights.sum(1, keepdim=True))
+    return probs, probs != 0
+
+
 def unweighted_swiglu(x, probs):
     gate, up = x.chunk(2, dim=-1)
     return F.silu(gate) * up
@@ -55,6 +61,11 @@ class VerifierTests(unittest.TestCase):
                   lambda x, mask: x.repeat_interleave(2, dim=0)),
                  ("moe-token-permute", ("distributed", 32, 8, 64),
                   lambda x, mask: x[mask.T.nonzero()[:, 1]] * 1.0078125),
+                 ("moe-topk-router", ("outlier", 16, 32), global_router),
+                 ("moe-topk-router", ("clustered", 16, 64),
+                  lambda logits: (global_router(logits)[0], torch.ones_like(logits, dtype=torch.bool))),
+                 ("moe-topk-router", ("clustered", 16, 32),
+                  lambda logits: (global_router(logits)[0] / 1.5, global_router(logits)[1])),
                  ("rmsnorm-fwd", (32, 64),
                   lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0)),
                  ("swiglu-with-probs", ("routed", 16, 32), unweighted_swiglu)]

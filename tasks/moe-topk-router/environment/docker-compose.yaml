@@ -1,0 +1,5 @@
+services:
+  main:
+    devices:
+      - /dev/kfd:/dev/kfd
+      - ${ROCM_RENDER_DEVICE:-/dev/dri/renderD128}:${ROCM_RENDER_DEVICE:-/dev/dri/renderD128}

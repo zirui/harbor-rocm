@@ -8,6 +8,7 @@ Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. 
 | `tasks/causal-attention` | BF16 causal prefill, MHA + GQA (v2) | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
 | `tasks/moe-grouped-gemm` | BF16 projection of tokens sorted by expert | `grouped_gemm(..., trans_b=True)` | `torch._grouped_mm` |
 | `tasks/moe-token-permute` | Stable top-2 expert-major BF16 packing | `token_permute(..., fused=True)` | `nonzero` + `index_select` |
+| `tasks/moe-topk-router` | Group-limited sigmoid routing weights and expert mask | `fused_group_topk_routing_with_aux_score` | grouped `topk` + scatter |
 | `tasks/rmsnorm-fwd` | BF16 row-wise RMSNorm with learned scale | `rmsnorm` | `F.rms_norm` |
 | `tasks/swiglu-with-probs` | BF16 packed gate/up with FP32 row probabilities | `swiglu_with_probs(..., row_mask=None)` | eager `F.silu` and multiplies |
 
@@ -32,7 +33,7 @@ Replace `oracle` with your Harbor coding agent and its model options to train/ev
 
 ## Grading and artifacts
 
-The verifier first runs two fresh correctness checks for **each** shape against an independent reference (FP32 math rounded to the specified dtype for numeric kernels, exact equality for token packing). It rejects wrong shape, dtype, device, numerical mismatches and input mutation. On success, it runs four warmup pairs and twelve measured pairs per shape, alternating candidate/baseline order on fresh inputs. Device-synchronized wall time includes dispatch and output production, not input generation, reference computation or comparisons. Timed outputs are checked too; returning a cached answer doesn't qualify.
+The verifier first runs two fresh correctness checks for **each** shape against an independent reference (higher-precision math rounded to the specified output dtype for numerical kernels; exact token packing and routing masks). It rejects wrong shape, dtype, device, numerical mismatches and input mutation. On success, it runs four warmup pairs and twelve measured pairs per shape, alternating candidate/baseline order on fresh inputs. Device-synchronized wall time includes dispatch and output production, not input generation, reference computation or comparisons. Timed outputs are checked too; returning a cached answer doesn't qualify.
 
 For each shape `speedup = median(baseline_ms) / median(candidate_ms)`. A correct result earns `s / (1 + s)` for geometric mean speedup `s` (parity = 0.5); a bad submission earns 0. Missing ROCm or a broken baseline is an environment/verifier error, **not** a valid score. In `jobs/<job>/<trial>/verifier/`, read Harbor's scalar `reward.txt` and `metrics.json` (seed, GPU, PyTorch/HIP versions, per-shape median milliseconds and speedups on success, error message on failure). Compare scores on the same idle hardware. This in-process evaluator is for cooperative optimization, not secure execution of hostile submissions.
 
@@ -44,6 +45,7 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 - Attention: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/attention/flash_attn_interface.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_attention.py).
 - MoE grouped GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/grouped_gemm.py), [PyTorch baseline](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/benchmark/ops/bench_grouped_gemm_torch.py).
 - MoE token packing: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/moe/permutation.py).
+- MoE top-k router: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/moe/fused_moe_router.py), [grouped selection kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/triton/moe/fused_router_kernel.py).
 - RMSNorm: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/normalization.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/csrc/kernels/normalization/normalization_fwd.cu).
 - Weighted SwiGLU: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/activation.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/triton/activation/swiglu_kernel.py).
 
