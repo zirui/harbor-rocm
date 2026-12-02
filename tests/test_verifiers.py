@@ -45,7 +45,9 @@ class VerifierTests(unittest.TestCase):
                  ("causal-attention", (1, 16, 4, 4, 8), noncausal),
                  ("causal-attention", (1, 16, 4, 2, 8), interleaved_kv),
                  ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
-                  lambda x, w, lens, ends: F.linear(x, w[0]))]
+                  lambda x, w, lens, ends: F.linear(x, w[0])),
+                 ("rmsnorm-fwd", (32, 64),
+                  lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0))]
         for name, shape, wrong in cases:
             tests = TASKS / name / "tests"
             workload = SimpleNamespace(**runpy.run_path(str(tests / "workload.py")))
