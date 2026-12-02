@@ -32,6 +32,13 @@ def interleaved_kv(q, k, v):
     return F.scaled_dot_product_attention(q.transpose(1, 2), k, v, is_causal=True).transpose(1, 2)
 
 
+def cpu_attention_backward(q, k, v, out, lse, do, state):
+    do, q, k, v, out = (x.transpose(1, 2) for x in (do, q, k, v, out))
+    grads = torch.ops.aten._scaled_dot_product_flash_attention_for_cpu_backward(
+        do, q, k, v, out, lse, 0.0, True)
+    return tuple(g.transpose(1, 2) for g in grads)
+
+
 def global_router(logits):
     weights, ids = logits.sigmoid().topk(4)
     probs = torch.zeros_like(logits).scatter_(1, ids, 1.5 * weights / weights.sum(1, keepdim=True))
@@ -75,10 +82,16 @@ class VerifierTests(unittest.TestCase):
                  ("rmsnorm-bwd", (32, 64),
                   lambda x, g, dy: (dy * g, workload.baseline(x, g, dy)[1])),
                  ("swiglu-with-probs", ("routed", 16, 32), unweighted_swiglu)]
+        # Preserve the other two correct gradients while dropping one backward contribution.
+        for index in range(3):
+            cases.append(("causal-attention-bwd", (1, 32, 4, 16), lambda *args, i=index: tuple(
+                torch.zeros_like(g) if j == i else g for j, g in enumerate(cpu_attention_backward(*args)))))
         for name, shape, wrong in cases:
             tests = TASKS / name / "tests"
             workload = SimpleNamespace(**runpy.run_path(str(tests / "workload.py")))
             workload.SHAPES = [shape]
+            if name == "causal-attention-bwd":
+                workload.baseline = cpu_attention_backward  # ROCm aten op has no CPU implementation.
             score = runpy.run_path(str(tests / "verify.py"))["score"]
             for correct, run in [(False, wrong), (True, workload.baseline)]:
                 with self.subTest(task=name, correct=correct), tempfile.TemporaryDirectory() as tmp:
