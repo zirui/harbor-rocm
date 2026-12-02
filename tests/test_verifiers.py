@@ -32,6 +32,11 @@ def interleaved_kv(q, k, v):
     return F.scaled_dot_product_attention(q.transpose(1, 2), k, v, is_causal=True).transpose(1, 2)
 
 
+def unweighted_swiglu(x, probs):
+    gate, up = x.chunk(2, dim=-1)
+    return F.silu(gate) * up
+
+
 class VerifierTests(unittest.TestCase):
     def test_standalone_verifiers_match(self):
         expected = (TASKS / "llm-gemm/tests/verify.py").read_bytes()
@@ -47,7 +52,8 @@ class VerifierTests(unittest.TestCase):
                  ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
                   lambda x, w, lens, ends: F.linear(x, w[0])),
                  ("rmsnorm-fwd", (32, 64),
-                  lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0))]
+                  lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0)),
+                 ("swiglu-with-probs", ("routed", 16, 32), unweighted_swiglu)]
         for name, shape, wrong in cases:
             tests = TASKS / name / "tests"
             workload = SimpleNamespace(**runpy.run_path(str(tests / "workload.py")))

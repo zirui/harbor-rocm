@@ -8,6 +8,7 @@ Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. 
 | `tasks/causal-attention` | BF16 causal prefill, MHA + GQA (v2) | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
 | `tasks/moe-grouped-gemm` | BF16 projection of tokens sorted by expert | `grouped_gemm(..., trans_b=True)` | `torch._grouped_mm` |
 | `tasks/rmsnorm-fwd` | BF16 row-wise RMSNorm with learned scale | `rmsnorm` | `F.rms_norm` |
+| `tasks/swiglu-with-probs` | BF16 packed gate/up with FP32 row probabilities | `swiglu_with_probs(..., row_mask=None)` | eager `F.silu` and multiplies |
 
 Attention workload v2 retains both v1 MHA shapes and adds two GQA shapes. Compare scores within a version: v1 metrics have two `(B,S,H,D)` cases; v2 has four `(B,S,Hq,Hkv,D)` cases.
 
@@ -42,6 +43,7 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 - Attention: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/attention/flash_attn_interface.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_attention.py).
 - MoE grouped GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/grouped_gemm.py), [PyTorch baseline](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/benchmark/ops/bench_grouped_gemm_torch.py).
 - RMSNorm: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/normalization.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/csrc/kernels/normalization/normalization_fwd.cu).
+- Weighted SwiGLU: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/activation.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/triton/activation/swiglu_kernel.py).
 
 ## Test or add a task
 

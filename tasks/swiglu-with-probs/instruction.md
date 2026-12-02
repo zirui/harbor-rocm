@@ -1,0 +1,5 @@
+Implement `run(x, probs)` in `/work/kernel.py`. `x[T,2H]` is contiguous BF16 with **gate first, up second** along the feature axis; `probs[T]` is contiguous FP32 on the same GPU. Return a BF16 `[T,H]` tensor on that GPU in input row order: `y[t,j] = (gate[t,j] * sigmoid(gate[t,j])) * up[t,j] * probs[t]`. Apply the probability after the activation, with no mask, dropped rows, reduction or auxiliary output. A zero probability gives a zero row.
+
+Profiles `(T,H)` are dense `(512,11008)` with all-one probabilities and routed `(2048,768)` with nonuniform probabilities including zeros. Forward only; do not mutate inputs or cache outputs. Only change `/work/kernel.py` and optional implementation files under `/work`.
+
+Both profiles must match the FP32 formula rounded to BF16 (`atol=0.002, rtol=0.02`), including on fresh timed inputs. The eager PyTorch baseline applies BF16 `F.silu(gate) * up`, multiplies by the broadcast FP32 probabilities, then casts back to BF16. Correct solutions earn `s / (1 + s)` for geometric mean median speedup `s`; incorrect ones earn zero.
