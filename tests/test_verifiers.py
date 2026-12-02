@@ -70,6 +70,10 @@ class VerifierTests(unittest.TestCase):
                   lambda logits: (global_router(logits)[0] / 1.5, global_router(logits)[1])),
                  ("rmsnorm-fwd", (32, 64),
                   lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0)),
+                 ("rmsnorm-bwd", (32, 64),
+                  lambda x, g, dy: (workload.baseline(x, g, dy)[0], (dy * x).sum(0))),
+                 ("rmsnorm-bwd", (32, 64),
+                  lambda x, g, dy: (dy * g, workload.baseline(x, g, dy)[1])),
                  ("swiglu-with-probs", ("routed", 16, 32), unweighted_swiglu)]
         for name, shape, wrong in cases:
             tests = TASKS / name / "tests"

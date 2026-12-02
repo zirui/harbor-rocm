@@ -1,6 +1,6 @@
 # Harbor ROCm kernel tasks
 
-Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
+Independent, single-GPU Harbor tasks for optimizing PyTorch LLM training and inference kernels. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
@@ -11,6 +11,7 @@ Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. 
 | `tasks/moe-token-permute` | Stable top-2 expert-major BF16 packing | `token_permute(..., fused=True)` | `nonzero` + `index_select` |
 | `tasks/moe-topk-router` | Group-limited sigmoid routing weights and expert mask | `fused_group_topk_routing_with_aux_score` | grouped `topk` + scatter |
 | `tasks/rmsnorm-fwd` | BF16 row-wise RMSNorm with learned scale | `rmsnorm` | `F.rms_norm` |
+| `tasks/rmsnorm-bwd` | BF16 RMSNorm input and learned-scale gradients | `rmsnorm_bwd` + weight reduction | eager analytic backward |
 | `tasks/swiglu-with-probs` | BF16 packed gate/up with FP32 row probabilities | `swiglu_with_probs(..., row_mask=None)` | eager `F.silu` and multiplies |
 
 Attention workload v2 retains both v1 MHA shapes and adds two GQA shapes. Compare scores within a version: v1 metrics have two `(B,S,H,D)` cases; v2 has four `(B,S,Hq,Hkv,D)` cases.
@@ -48,7 +49,7 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 - MoE grouped GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/grouped_gemm.py), [PyTorch baseline](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/benchmark/ops/bench_grouped_gemm_torch.py).
 - MoE token packing: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/moe/permutation.py).
 - MoE top-k router: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/moe/fused_moe_router.py), [grouped selection kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/triton/moe/fused_router_kernel.py).
-- RMSNorm: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/normalization.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/csrc/kernels/normalization/normalization_fwd.cu).
+- RMSNorm: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/normalization.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/csrc/kernels/normalization/normalization_fwd.cu), [backward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/csrc/kernels/normalization/normalization_bwd.cu).
 - Weighted SwiGLU: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/activation.py), [forward kernel](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/triton/activation/swiglu_kernel.py).
 
 ## Test or add a task
