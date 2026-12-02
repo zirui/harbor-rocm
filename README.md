@@ -1,11 +1,12 @@
 # Harbor ROCm kernel tasks
 
-Two independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
+Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
 | `tasks/llm-gemm` | BF16 token projection `X @ W.T` | `gemm(..., trans_b=True)` | `F.linear` |
 | `tasks/causal-attention` | BF16 BSHD masked self-attention | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
+| `tasks/moe-grouped-gemm` | BF16 projection of tokens sorted by expert | `grouped_gemm(..., trans_b=True)` | `torch._grouped_mm` |
 
 ## Run a trial
 
@@ -36,9 +37,10 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 
 - GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/gemm.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_gemm.py).
 - Attention: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/attention/flash_attn_interface.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_attention.py).
+- MoE grouped GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/grouped_gemm.py), [PyTorch baseline](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/benchmark/ops/bench_grouped_gemm_torch.py).
 
 ## Test or add a task
 
-On a CPU machine with PyTorch installed, `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
+On a CPU machine with PyTorch supporting BF16 `torch._grouped_mm` (e.g. the pinned image), `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
 
 To add a task, copy a directory under `tasks/`. Update `instruction.md`, `environment/kernel.py`, the upstream wrapper in `solution/solve.sh`, and `tests/workload.py` (shapes, input generator, independent FP32 reference, baseline, tolerance). Keep `tests/verify.py` identical across tasks: each copy must work when Harbor uploads **only** that task's tests. Add a CPU wrong-answer case and run both agents on the intended device before using the rewards.

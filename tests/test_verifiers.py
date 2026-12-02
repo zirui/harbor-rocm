@@ -27,11 +27,18 @@ def noncausal(q, k, v):
 
 
 class VerifierTests(unittest.TestCase):
+    def test_standalone_verifiers_match(self):
+        expected = (TASKS / "llm-gemm/tests/verify.py").read_bytes()
+        for task in TASKS.glob("*/task.toml"):
+            self.assertEqual((task.parent / "tests/verify.py").read_bytes(), expected, task)
+
     def test_scoring(self):
         torch.set_num_threads(1)
         torch.manual_seed(19)
         cases = [("llm-gemm", (7, 32, 16), wrong_projection),
-                 ("causal-attention", (1, 16, 4, 8), noncausal)]
+                 ("causal-attention", (1, 16, 4, 8), noncausal),
+                 ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
+                  lambda x, w, lens, ends: F.linear(x, w[0]))]
         for name, shape, wrong in cases:
             tests = TASKS / name / "tests"
             workload = SimpleNamespace(**runpy.run_path(str(tests / "workload.py")))

@@ -1,0 +1,5 @@
+Implement `run(x, weight, group_lens, ends)` in `/work/kernel.py`. Tokens are already sorted by local expert: for expert `e`, multiply its contiguous rows of `x[M,K]` by `weight[e].T` (`weight[E,N,K]`). Return the concatenated rows in the same order as a BF16 `[M,N]` tensor on the input GPU. No router, padding, bias or input mutation. All inputs are contiguous device tensors: BF16 activations and weights, int64 row counts `group_lens[E]`, and int32 cumulative end indices `ends[E]` (no leading zero).
+
+All profiles use `M=1024, E=8, N=768, K=2048`. Rows per expert: balanced (128 each), skewed-hot (576 then seven 64s), and zero-length (0,256,128,128,128,0,256,128). An empty expert contributes no rows.
+
+Only change `/work/kernel.py` and optional implementation files under `/work`. Use fresh outputs; all profiles must match per-expert FP32 matmul rounded to BF16 (`atol=0.006, rtol=0.02`). Timing compares against BF16 `torch._grouped_mm` with precomputed `ends`; the Primus oracle takes counts and computes its own offsets. Correct solutions earn `s / (1 + s)` for geometric mean median speedup `s`; otherwise zero.
