@@ -26,6 +26,12 @@ def noncausal(q, k, v):
     return F.scaled_dot_product_attention(q, k, v).transpose(1, 2)
 
 
+def interleaved_kv(q, k, v):
+    copies = q.size(2) // k.size(2)
+    k, v = (t.repeat(1, 1, copies, 1).transpose(1, 2) for t in (k, v))
+    return F.scaled_dot_product_attention(q.transpose(1, 2), k, v, is_causal=True).transpose(1, 2)
+
+
 class VerifierTests(unittest.TestCase):
     def test_standalone_verifiers_match(self):
         expected = (TASKS / "llm-gemm/tests/verify.py").read_bytes()
@@ -36,7 +42,8 @@ class VerifierTests(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(19)
         cases = [("llm-gemm", (7, 32, 16), wrong_projection),
-                 ("causal-attention", (1, 16, 4, 8), noncausal),
+                 ("causal-attention", (1, 16, 4, 4, 8), noncausal),
+                 ("causal-attention", (1, 16, 4, 2, 8), interleaved_kv),
                  ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
                   lambda x, w, lens, ends: F.linear(x, w[0]))]
         for name, shape, wrong in cases:

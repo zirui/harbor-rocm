@@ -5,8 +5,10 @@ Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
 | `tasks/llm-gemm` | BF16 token projection `X @ W.T` | `gemm(..., trans_b=True)` | `F.linear` |
-| `tasks/causal-attention` | BF16 BSHD masked self-attention | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
+| `tasks/causal-attention` | BF16 causal prefill, MHA + GQA (v2) | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
 | `tasks/moe-grouped-gemm` | BF16 projection of tokens sorted by expert | `grouped_gemm(..., trans_b=True)` | `torch._grouped_mm` |
+
+Attention workload v2 retains both v1 MHA shapes and adds two GQA shapes. Compare scores within a version: v1 metrics have two `(B,S,H,D)` cases; v2 has four `(B,S,Hq,Hkv,D)` cases.
 
 ## Run a trial
 
