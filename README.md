@@ -1,6 +1,6 @@
 # Harbor ROCm kernel tasks
 
-Independent, single-GPU Harbor tasks for optimizing PyTorch LLM training and inference kernels. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
+Independent, single-GPU Harbor tasks for optimizing forward and backward kernels in PyTorch LLMs. Backward tasks use the same backend and flags; forward tasks do not run backward automatically. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ export ROCM_RENDER_DEVICE=/dev/dri/renderD128
 test -c /dev/kfd && test -c "$ROCM_RENDER_DEVICE"
 harbor run -p tasks/llm-gemm -a oracle -e docker -n 1
 harbor run -p tasks/causal-attention -a oracle -e docker -n 1
+harbor run -p tasks/rmsnorm-bwd -a oracle -e docker -n 1
 # Untouched stub: expect zero reward on a working GPU.
 harbor run -p tasks/llm-gemm -a nop -e docker -n 1
 ```
@@ -58,3 +59,5 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 On a CPU machine with PyTorch supporting BF16 `torch._grouped_mm` (e.g. the pinned image), `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
 
 To add a task, copy a directory under `tasks/`. Update `instruction.md`, `environment/kernel.py`, the upstream wrapper in `solution/solve.sh`, and `tests/workload.py` (shapes, input generator, independent FP32 reference, baseline, tolerance). Keep `tests/verify.py` identical across tasks: each copy must work when Harbor uploads **only** that task's tests. Add a CPU wrong-answer case and run both agents on the intended device before using the rewards.
+
+For a backward task, `workload.inputs` prepares any saved forward state and the upstream gradient outside timing. Return a tuple of all requested gradients from the same `run(*inputs)` interface; the shared verifier checks each gradient against an independent reference.
