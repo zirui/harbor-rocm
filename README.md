@@ -1,0 +1,44 @@
+# Harbor ROCm kernel tasks
+
+Two independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
+
+| Task | Agent implements | Oracle | Measured PyTorch baseline |
+| --- | --- | --- | --- |
+| `tasks/llm-gemm` | BF16 token projection `X @ W.T` | `gemm(..., trans_b=True)` | `F.linear` |
+| `tasks/causal-attention` | BF16 BSHD masked self-attention | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
+
+## Run a trial
+
+Use a Linux x86-64 Docker host with a compatible AMD Instinct GPU (target: MI300X/MI355X), ROCm kernel driver, `/dev/kfd`, a GPU render node, and Docker Compose v2 or later. Pick an **idle** GPU. The container includes the user-space ROCm stack. Allow disk space for the [v26.2 base image](https://hub.docker.com/r/rocm/primus/tags) (~22 GB compressed) and Docker layers.
+
+```sh
+uv tool install 'harbor==0.27.0'
+# Defaults to /dev/dri/renderD128; choose the render node of your allocated GPU.
+export ROCM_RENDER_DEVICE=/dev/dri/renderD128
+test -c /dev/kfd && test -c "$ROCM_RENDER_DEVICE"
+harbor run -p tasks/llm-gemm -a oracle -e docker -n 1
+harbor run -p tasks/causal-attention -a oracle -e docker -n 1
+# Untouched stub: expect zero reward on a working GPU.
+harbor run -p tasks/llm-gemm -a nop -e docker -n 1
+```
+
+Replace `oracle` with your Harbor coding agent and its model options to train/evaluate a policy. Each task's Compose overlay passes just KFD and the selected render node; do not request Harbor's generic `gpus` resource (Docker may interpret it as an NVIDIA request). Run trials serially per GPU.
+
+## Grading and artifacts
+
+The verifier first runs two fresh correctness checks for **each** shape against a separate FP32 formula rounded to BF16. It rejects wrong shape, dtype, device, numerical mismatches and input mutation. On success, it runs four warmup pairs and twelve measured pairs per shape, alternating candidate/baseline order on fresh inputs. Device-synchronized wall time includes dispatch and output production, not input generation, reference computation or comparisons. Timed outputs are checked too; returning a cached answer doesn't qualify.
+
+For each shape `speedup = median(baseline_ms) / median(candidate_ms)`. A correct result earns `s / (1 + s)` for geometric mean speedup `s` (parity = 0.5); a bad submission earns 0. Missing ROCm or a broken baseline is an environment/verifier error, **not** a valid score. In `jobs/<job>/<trial>/verifier/`, read Harbor's scalar `reward.txt` and `metrics.json` (seed, GPU, PyTorch/HIP versions, per-shape median milliseconds and speedups on success, error message on failure). Compare scores on the same idle hardware. This in-process evaluator is for cooperative optimization, not secure execution of hostile submissions.
+
+## Reproducible source
+
+The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI build history specifies `TURBO_COMMIT=45fe919d3993d18d0bda9a61cbcd778c7bc03f41` and installs that checkout. Our oracle calls and workload conventions correspond to these public sources:
+
+- GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/gemm.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_gemm.py).
+- Attention: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/attention/flash_attn_interface.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_attention.py).
+
+## Test or add a task
+
+On a CPU machine with PyTorch installed, `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
+
+To add a task, copy a directory under `tasks/`. Update `instruction.md`, `environment/kernel.py`, the upstream wrapper in `solution/solve.sh`, and `tests/workload.py` (shapes, input generator, independent FP32 reference, baseline, tolerance). Keep `tests/verify.py` identical across tasks: each copy must work when Harbor uploads **only** that task's tests. Add a CPU wrong-answer case and run both agents on the intended device before using the rewards.

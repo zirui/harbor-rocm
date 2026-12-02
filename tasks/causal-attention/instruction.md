@@ -1,0 +1,5 @@
+Implement `run(q, k, v)` in `/work/kernel.py`: BF16 multi-head causal self-attention, forward only. Inputs are contiguous BF16 tensors `[batch, sequence, heads, dim]` (BSHD) on one ROCm GPU. Return the same layout, shape, dtype and device. For each batch and head, compute `softmax(Q @ K.T / sqrt(dim)) @ V`, masking positions `j > i` before the softmax. No dropout, bias, gradients or auxiliary outputs. Do not mutate inputs or cache outputs.
+
+Optimize for `(B,S,H,D) = (1,512,16,64)` and `(1,1024,32,128)` on AMD Instinct. You may use PyTorch, the installed Primus-Turbo operators, or your own ROCm kernel. Only change `/work/kernel.py` and optional implementation files under `/work`.
+
+Both shapes must match explicit FP32 masked attention rounded to BF16 (`atol=0.012, rtol=0.02`) before benchmarking. Fresh outputs are also checked during timing. The baseline is BF16 PyTorch scaled dot product attention with `is_causal=True`. Let `s` be the geometric mean across shapes of baseline / candidate median latency. Correct solutions earn `s / (1 + s)`; incorrect ones earn zero.

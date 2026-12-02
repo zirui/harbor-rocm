@@ -1,0 +1,63 @@
+"""CPU-only verifier regression tests. These are not ROCm performance results."""
+
+import contextlib
+import io
+import json
+import runpy
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import torch
+import torch.nn.functional as F
+
+TASKS = Path(__file__).resolve().parents[1] / "tasks"
+
+
+def wrong_projection(x, weight):
+    return x @ weight.reshape(x.shape[-1], -1)  # Wrong RHS layout, valid shape.
+
+
+def noncausal(q, k, v):
+    q, k, v = (t.transpose(1, 2) for t in (q, k, v))
+    return F.scaled_dot_product_attention(q, k, v).transpose(1, 2)
+
+
+class VerifierTests(unittest.TestCase):
+    def test_scoring(self):
+        torch.set_num_threads(1)
+        torch.manual_seed(19)
+        cases = [("llm-gemm", (7, 32, 16), wrong_projection),
+                 ("causal-attention", (1, 16, 4, 8), noncausal)]
+        for name, shape, wrong in cases:
+            tests = TASKS / name / "tests"
+            workload = SimpleNamespace(**runpy.run_path(str(tests / "workload.py")))
+            workload.SHAPES = [shape]
+            score = runpy.run_path(str(tests / "verify.py"))["score"]
+            for correct, run in [(False, wrong), (True, workload.baseline)]:
+                with self.subTest(task=name, correct=correct), tempfile.TemporaryDirectory() as tmp:
+                    logs = Path(tmp)
+                    # Install a candidate under the same module name used inside Harbor.
+                    sys.modules["kernel"] = SimpleNamespace(run=run)
+                    self.addCleanup(sys.modules.pop, "kernel", None)
+                    with patch.object(torch.cuda, "synchronize") as sync, contextlib.redirect_stdout(io.StringIO()):
+                        score(workload, "cpu", {}, logs)
+                    metrics = json.loads((logs / "metrics.json").read_text())
+                    reward = float((logs / "reward.txt").read_text())
+                    self.assertIs(metrics["correct"], correct)
+                    self.assertEqual(metrics["reward"], reward)
+                    if correct:
+                        self.assertGreater(reward, 0)
+                        self.assertLess(reward, 1)
+                        self.assertGreater(metrics["cases"][0]["baseline_ms"], 0)
+                    else:
+                        sync.assert_not_called()
+                        self.assertEqual(reward, 0)
+                        self.assertNotIn("cases", metrics)
+
+
+if __name__ == "__main__":
+    unittest.main()
