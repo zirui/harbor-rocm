@@ -5,6 +5,7 @@ Independent, single-GPU Harbor tasks for optimizing a PyTorch LLM forward pass. 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
 | `tasks/llm-gemm` | BF16 token projection `X @ W.T` | `gemm(..., trans_b=True)` | `F.linear` |
+| `tasks/fp8-gemm` | Prequantized E4M3 projection, 1×128 activation and 128×128 weight scales (MI355X) | blockwise `gemm_fp8_impl` | lossless BF16 decode + `F.linear` |
 | `tasks/causal-attention` | BF16 causal prefill, MHA + GQA (v2) | `flash_attn_func(..., causal=True)` | `F.scaled_dot_product_attention(..., is_causal=True)` |
 | `tasks/moe-grouped-gemm` | BF16 projection of tokens sorted by expert | `grouped_gemm(..., trans_b=True)` | `torch._grouped_mm` |
 | `tasks/moe-token-permute` | Stable top-2 expert-major BF16 packing | `token_permute(..., fused=True)` | `nonzero` + `index_select` |
@@ -42,6 +43,7 @@ For each shape `speedup = median(baseline_ms) / median(candidate_ms)`. A correct
 The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI build history specifies `TURBO_COMMIT=45fe919d3993d18d0bda9a61cbcd778c7bc03f41` and installs that checkout. Our oracle calls and workload conventions correspond to these public sources:
 
 - GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/gemm.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_gemm.py).
+- Block-scaled FP8 GEMM: [public op and its blockwise call](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/gemm_fp8.py), [prequantized kernel dispatcher](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/kernels/gemm/gemm_fp8_impl.py).
 - Attention: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/attention/flash_attn_interface.py), [upstream test](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/tests/pytorch/ops/test_attention.py).
 - MoE grouped GEMM: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/grouped_gemm.py), [PyTorch baseline](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/benchmark/ops/bench_grouped_gemm_torch.py).
 - MoE token packing: [operator](https://github.com/AMD-AGI/Primus-Turbo/blob/45fe919d3993d18d0bda9a61cbcd778c7bc03f41/primus_turbo/pytorch/ops/moe/permutation.py).

@@ -53,6 +53,8 @@ class VerifierTests(unittest.TestCase):
         torch.set_num_threads(1)
         torch.manual_seed(19)
         cases = [("llm-gemm", (7, 32, 16), wrong_projection),
+                 ("fp8-gemm", (16, 256, 256),
+                  lambda xq, wq, sx, sw: (xq.float() @ wq.float().T).bfloat16()),
                  ("causal-attention", (1, 16, 4, 4, 8), noncausal),
                  ("causal-attention", (1, 16, 4, 2, 8), interleaved_kv),
                  ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
