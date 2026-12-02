@@ -16,7 +16,7 @@ def inputs(shape, device):
 
 
 def reference(x, weight):
-    return x.float() @ weight.float().T
+    return (x.float() @ weight.float().T).bfloat16()
 
 
 def baseline(x, weight):

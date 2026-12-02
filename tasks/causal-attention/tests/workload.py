@@ -24,7 +24,7 @@ def reference(q, k, v):
     scores = q @ k.transpose(-1, -2) / math.sqrt(q.size(-1))
     future = torch.ones(scores.shape[-2:], device=q.device, dtype=torch.bool).triu(1)
     probs = scores.masked_fill(future, -torch.inf).softmax(dim=-1)
-    return (probs @ v).transpose(1, 2)
+    return (probs @ v).transpose(1, 2).bfloat16()
 
 
 def baseline(q, k, v):

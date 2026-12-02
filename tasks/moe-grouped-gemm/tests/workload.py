@@ -19,7 +19,7 @@ def inputs(shape, device):
 
 def reference(x, weight, group_lens, ends):
     groups = x.split(group_lens.tolist())
-    return torch.cat([rows.float() @ w.float().T for rows, w in zip(groups, weight)])
+    return torch.cat([rows.float() @ w.float().T for rows, w in zip(groups, weight)]).bfloat16()
 
 
 def baseline(x, weight, group_lens, ends):

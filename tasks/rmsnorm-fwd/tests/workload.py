@@ -16,7 +16,7 @@ def inputs(shape, device):
 
 def reference(x, gamma):
     x = x.float()
-    return x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + EPS) * gamma.float()
+    return (x * torch.rsqrt(x.square().mean(dim=-1, keepdim=True) + EPS) * gamma.float()).bfloat16()
 
 
 def baseline(x, gamma):

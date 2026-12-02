@@ -51,6 +51,10 @@ class VerifierTests(unittest.TestCase):
                  ("causal-attention", (1, 16, 4, 2, 8), interleaved_kv),
                  ("moe-grouped-gemm", ("empty-middle", (2, 0, 6), 16, 32),
                   lambda x, w, lens, ends: F.linear(x, w[0])),
+                 ("moe-token-permute", ("skewed", 32, 8, 64),
+                  lambda x, mask: x.repeat_interleave(2, dim=0)),
+                 ("moe-token-permute", ("distributed", 32, 8, 64),
+                  lambda x, mask: x[mask.T.nonzero()[:, 1]] * 1.0078125),
                  ("rmsnorm-fwd", (32, 64),
                   lambda x, gamma: F.rms_norm(x, (x.size(-1),), gamma, eps=0.0)),
                  ("swiglu-with-probs", ("routed", 16, 32), unweighted_swiglu)]

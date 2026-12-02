@@ -18,7 +18,7 @@ def inputs(shape, device):
 
 def reference(x, probs):
     gate, up = x.float().chunk(2, dim=-1)
-    return (gate * gate.sigmoid()) * up * probs[:, None]
+    return ((gate * gate.sigmoid()) * up * probs[:, None]).bfloat16()
 
 
 def baseline(x, probs):

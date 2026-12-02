@@ -13,11 +13,6 @@ class CandidateError(Exception):
     """Distinguish a bad submission from a broken reference, baseline or host."""
 
 
-def check(out, ref, atol):
-    # assert_close also checks dtype, device and shape, and rejects NaNs.
-    torch.testing.assert_close(out, ref.to(torch.bfloat16), rtol=0.02, atol=atol)
-
-
 def timed(fn, args):
     torch.cuda.synchronize()
     start = time.perf_counter_ns()
@@ -28,6 +23,8 @@ def timed(fn, args):
 
 @torch.no_grad()
 def evaluate(candidate, workload, device="cuda"):
+    # Reference tensors specify the required dtype, device and shape of each output.
+    tol = dict(rtol=getattr(workload, "RTOL", 0.02), atol=workload.ATOL)
     # All shapes must pass before *any* performance measurement.
     for shape in workload.SHAPES:
         for _ in range(2):
@@ -35,7 +32,7 @@ def evaluate(candidate, workload, device="cuda"):
             ref = workload.reference(*args)
             before = [x.clone() for x in args]
             try:
-                check(candidate(*args), ref, workload.ATOL)
+                torch.testing.assert_close(candidate(*args), ref, **tol)
                 if not all(torch.equal(x, prev) for x, prev in zip(args, before)):
                     raise ValueError("Candidate modified an input")
             except Exception as exc:
@@ -51,7 +48,7 @@ def evaluate(candidate, workload, device="cuda"):
             for name, fn in functions:
                 try:
                     out, ms = timed(fn, args)
-                    check(out, ref, workload.ATOL)  # Outside the timed region.
+                    torch.testing.assert_close(out, ref, **tol)  # Outside the timed region.
                 except Exception as exc:
                     if name == "candidate":
                         raise CandidateError(str(exc)) from exc
