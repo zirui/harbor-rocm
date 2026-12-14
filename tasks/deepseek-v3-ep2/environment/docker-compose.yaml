@@ -1,0 +1,7 @@
+services:
+  main:
+    shm_size: 1gb
+    devices:
+      - /dev/kfd:/dev/kfd
+      - ${ROCM_RENDER_DEVICE:?select first EP render node}:${ROCM_RENDER_DEVICE}
+      - ${ROCM_RENDER_DEVICE_2:?select second EP render node}:${ROCM_RENDER_DEVICE_2}

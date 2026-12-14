@@ -1,6 +1,6 @@
 # Harbor ROCm tasks
 
-Independent, single-GPU Harbor tasks for optimizing [a Qwen3 training step](#qwen3-training-step) and forward/backward kernels in PyTorch LLMs.
+Independent Harbor tasks on AMD Instinct: ten single-GPU kernels and three [LLM training tasks](#training-tasks) on one or two GPUs.
 
 ## Kernel tasks
 
@@ -37,18 +37,30 @@ harbor run -p tasks/rmsnorm-bwd -a oracle -e docker -n 1
 harbor run -p tasks/llm-gemm -a nop -e docker -n 1
 ```
 
-Replace `oracle` with your Harbor coding agent and its model options to train/evaluate a policy. Each task's Compose overlay passes just KFD and the selected render node; do not request Harbor's generic `gpus` resource (Docker may interpret it as an NVIDIA request). Run trials serially per GPU.
+Replace `oracle` with your Harbor coding agent and its model options to train/evaluate a policy. Each task's Compose overlay passes just KFD and its selected render node(s); do not request Harbor's generic `gpus` resource (Docker may interpret it as an NVIDIA request). Run trials serially per GPU.
 
-## Qwen3 training step
+## Training tasks
 
-[`tasks/qwen3-train-step`](tasks/qwen3-train-step/instruction.md) starts with a **working** `/work/train_step.py`. Optimize six consecutive full-model Qwen3-0.6B updates (596M randomly initialized parameters, no model or dataset download). The task fixes 256 next-token targets per step, SDPA, BF16 autocast, FP32 weights and AdamW. Use the same Docker host and render-device setup as above:
+All start with **working** code, random weights, synthetic tokens and AdamW. No checkpoint or dataset downloads.
+
+| Task | Editable boundary | Correctness reference | Timed baseline |
+|---|---|---|---|
+| [Qwen3-0.6B](tasks/qwen3-train-step/instruction.md), 1 GPU | Complete BF16-autocast dense step, 256 next-token targets | Eager step from the same initial state | Same eager step |
+| [Llama 3.2-1B](tasks/llama32-accumulation/instruction.md), 1 GPU | Two BF16-autocast microbatches; accumulate over unequal valid-target counts | One masked CE over concatenated logits; its two logit gradients drive the backwards in order | Same global-objective replay |
+| [DeepSeek-V3 short stack](tasks/deepseek-v3-ep2/instruction.md), 2 GPUs | Differentiable EP2 dispatch, expert compute and combine in a two-layer FP32 decoder | Unsharded EP1, both sequences together; check each owner and replica | Same two ranks, gather/compute/all-reduce, **not** EP1 |
+
+Use the same Docker setup as above. For EP2 select two distinct **idle physical GPUs** by PCI address, not two render nodes of the same GPU:
 
 ```sh
 harbor run -p tasks/qwen3-train-step -a nop -e docker -n 1
-harbor run -p tasks/qwen3-train-step -a oracle -e docker -n 1
+harbor run -p tasks/llama32-accumulation -a oracle -e docker -n 1
+: "${ROCM_RENDER_DEVICE:?export first allocated render node}" "${ROCM_RENDER_DEVICE_2:?export second}"
+harbor run -p tasks/deepseek-v3-ep2 -a oracle -e docker -n 1
 ```
 
-The trusted eager baseline and submission start from identical state and independently advance on the same batches. All six updates are checked at the timed size, including every named gradient, global norm, Adam moments/counters, update and resulting weight. The first two steps warm up the runtime; the four remaining synchronized timings include zeroing gradients, forward, backward and optimizer work. Checks and input preparation are outside timing. `metrics.json` records the seed, first-use timings (not isolated compile times), measured pairs and the first mismatch on failure. A valid `nop` scores near 0.5, **not zero**. This is a short synthetic differential check against the pinned eager implementation, not independent proof of Qwen, long-run convergence or distributed training. See [validation](VALIDATION.md#single-gpu-qwen3-training-step).
+Each arm independently advances for six steps. Compare losses, named gradients, Adam moments and counters, deltas and resulting weights on **every** timed-size update. Time four synchronized complete steps after two warmups; EP2 uses the slower rank at each step. No reference comparisons or input generation inside timing. `metrics.json` records the seed, measured pairs on success or first numerical failure. Reward uses the same `s/(1+s)` scale as kernels; a valid `nop` scores near 0.5, **not zero**. These short trajectories do not measure convergence or production-scale throughput. See [measured results and fault controls](VALIDATION.md#single-gpu-qwen3-training-step).
+
+Qwen and Llama use identical standalone `tests/verify.py`; only `tests/workload.py` defines their model, batch and reference. EP2 keeps its rank ownership, reductions and EP1 comparison explicit in its own verifier. No common trainer or external checkout is needed.
 
 ## Kernel grading and artifacts
 

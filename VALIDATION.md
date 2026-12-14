@@ -56,3 +56,20 @@ Six serial Harbor 0.27.0 trials on CRS 113, one MI355X visible in each container
 The oracle batches only decoupled weight decay, preserving Adam's moment arithmetic. The small timing difference is not a claim of a general speedup. A separate mathematically equivalent control, changing **all** of AdamW to `foreach=True`, failed twice at step 2 on the embedding gradient. To distinguish isolated near-zero outliers from trajectory drift, two more fresh replays measured `||candidate − reference||₂ / ||reference||₂` for each named tensor at every step without stopping at the first mismatch. The largest per-tensor **update-delta** ratios were 9.70% and 7.52%, while the largest relative loss differences were below 0.006%. We retained the strict short-trajectory contract rather than widening tolerances to accept that drift. This is not evidence that foreach AdamW is wrong or would converge worse.
 
 The injected-fault trials used temporary copies of the task with only the oracle submission changed. `python -m unittest discover -s tests -v` in the same image repeats both faults and the passing control on a two-layer CPU Qwen3; it also runs the original kernel regressions.
+
+## Llama accumulation and DeepSeek-V3 expert parallelism
+
+Harbor 0.27.0, same pinned image and MI355X node as above. Llama used one GPU; DeepSeek used two distinct GPUs (`0003:00:03.0` and `0003:00:04.0`) with `torchrun` and RCCL. The six-GPU FLUX run continued. All positive rows completed the full six-step comparison. Medians cover the last four alternating pairs, not startup or tensor comparisons.
+
+| Task / submission | Seed | Baseline / candidate ms | Reward |
+|---|---:|---:|---:|
+| Llama 3.2-1B, sequential accumulation (`nop`) | 1311645959 | 73.29 / 73.95 | 0.4978 |
+| Llama, batch the decoupled decay (`oracle`) | 55804342 | 72.70 / 73.73 | 0.4965 |
+| DeepSeek-V3 proxy, EP2 all-reduce (`nop`) | 886130758 | 14.56 / 14.57 | 0.4998 |
+| DeepSeek-V3 proxy, EP2 reduce-scatter (`oracle`) | 1332771320 | 11.70 / 11.82 | 0.4973 |
+
+**Llama:** all 1,235,814,400 parameters. The valid counts in the first two microbatches are 17 and 128, then the short side alternates. Replacing `sum / total_valid` with `local_mean / 2` failed at the first loss (12.11632 vs 12.07312, seed 453923647, reward 0). During calibration, a shared autocast context and one joint model backward produced a false rejection of the clean starter. The shipped reference keeps one concatenated FP32 masked CE, but sends its two logit gradients back through separate forward graphs in microbatch order. It passed without loosening Qwen's tensor budgets. After extracting this dense verifier, both Qwen `nop` and `oracle` also passed on GPU (rewards 0.5035 and 0.5024).
+
+**DeepSeek:** 4,656,640 parameters across two decoder layers, eight routed experts and one shared expert. Each rank has distinct input tokens and four owned routed experts. Both the EP2 baseline and candidate are checked against EP1 on identical global tokens; EP1 time is excluded. Temporary oracle submissions injected two faults: rolling the returned tokens failed at step 1 loss (seed 1381526576); leaving the forward unchanged and rolling only the returning gradient failed at step 1 embedding gradient (seed 848382943). Both earned zero. Reduce-scatter passed but did **not** demonstrate a step speedup at this size. A collective/worker failure without completed numerical records is an execution error, not evidence of a numerical mismatch.
+
+To reproduce the positive trials, run both `-a nop` and `-a oracle` with the [training commands](README.md#training-tasks). For the backward fault, in a temporary EP task copy have the oracle return the starter output with `result.register_hook(lambda grad: grad.roll(1, 0))` attached. The CPU suite in the pinned image also checks the Llama global-token objective, both dense verifier copies and the EP2 starter/baseline source identity; it does not emulate RCCL.

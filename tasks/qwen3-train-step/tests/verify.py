@@ -8,19 +8,6 @@ import time
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
-from transformers import Qwen3Config, Qwen3ForCausalLM
-
-
-def reference(model, optimizer, tokens):
-    optimizer.zero_grad(set_to_none=True)
-    with torch.autocast(tokens.device.type, dtype=torch.bfloat16):
-        out = model(input_ids=tokens[:, :-1], use_cache=False)
-    loss = F.cross_entropy(out.logits.float().reshape(-1, model.config.vocab_size),
-                           tokens[:, 1:].reshape(-1))
-    loss.backward()
-    optimizer.step()
-    return loss.detach()
 
 
 def check(key, actual, expected, atol, rtol):
@@ -32,7 +19,7 @@ def check(key, actual, expected, atol, rtol):
         raise ValueError(f'{key}: {exc}') from exc
 
 
-def replay(model, candidate, batches, metrics):
+def replay(model, reference, candidate, batches, metrics):
     models = [model, copy.deepcopy(model)]
     opts = [torch.optim.AdamW(m.parameters(), lr=1e-4, foreach=False) for m in models]
     params = [dict(m.named_parameters()) for m in models]
@@ -81,12 +68,8 @@ if __name__ == '__main__':
         raise RuntimeError('requires exactly one visible ROCm GPU')
     seed = secrets.randbits(31)
     torch.manual_seed(seed)
-    config = Qwen3Config(vocab_size=151936, hidden_size=1024, intermediate_size=3072,
-                         num_hidden_layers=28, num_attention_heads=16, num_key_value_heads=8,
-                         head_dim=128, max_position_embeddings=40960, rope_theta=1000000.,
-                         tie_word_embeddings=True, use_cache=False, attn_implementation='sdpa')
-    model = Qwen3ForCausalLM(config).cuda().train()
-    batches = [torch.randint(config.vocab_size, (2, 129), device='cuda') for _ in range(6)]
+    from workload import fixture, reference
+    model, batches = fixture()
     metrics = dict(seed=seed, gpu=torch.cuda.get_device_name(), torch=torch.__version__, hip=torch.version.hip,
                    parameters=sum(p.numel() for p in model.parameters()), checked_steps=0)
     sys.path.insert(0, '/work')
@@ -96,7 +79,7 @@ if __name__ == '__main__':
         metrics.update(correct=False, reward=0, error=f'candidate import: {exc}')
     else:
         try:
-            replay(model, train_step, batches, metrics)
+            replay(model, reference, train_step, batches, metrics)
         except ValueError as exc:
             metrics.update(correct=False, reward=0, error=str(exc))
     logs = Path('/logs/verifier')

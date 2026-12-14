@@ -9,6 +9,7 @@ from transformers import Qwen3Config, Qwen3ForCausalLM
 
 TASK = Path(__file__).resolve().parents[1] / 'tasks/qwen3-train-step'
 replay = runpy.run_path(str(TASK / 'tests/verify.py'))['replay']
+reference = runpy.run_path(str(TASK / 'tests/workload.py'))['reference']
 starter = runpy.run_path(str(TASK / 'environment/train_step.py'))['train_step']
 
 
@@ -21,7 +22,7 @@ class TrainingTests(unittest.TestCase):
                                 head_dim=16, tie_word_embeddings=True, attn_implementation='sdpa'))
         batches = [torch.randint(64, (2, 9)) for _ in range(4)]
         metrics = {}
-        replay(copy.deepcopy(model), starter, batches, metrics)
+        replay(copy.deepcopy(model), reference, starter, batches, metrics)
         self.assertEqual(metrics['checked_steps'], 4)
         self.assertGreater(metrics['reward'], 0)
         for fault, first in [('divide', 'step 1 grad/'), ('reset', 'step 2 exp_avg/')]:
@@ -35,4 +36,4 @@ class TrainingTests(unittest.TestCase):
                 with opt.register_step_pre_hook(inject):
                     return starter(m, opt, batch)
             with self.subTest(fault=fault), self.assertRaisesRegex(ValueError, first):
-                replay(copy.deepcopy(model), broken, batches, {})
+                replay(copy.deepcopy(model), reference, broken, batches, {})
