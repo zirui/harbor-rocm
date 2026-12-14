@@ -32,9 +32,27 @@ To repeat the Harbor comparison from the tested checkout, set `ROCM_RENDER_DEVIC
 
 ```sh
 : "${ROCM_RENDER_DEVICE:?export the allocated GPU render node first}"
-for task in tasks/*; do
+for kernel in tasks/*/environment/kernel.py; do
+  task=${kernel%/environment/kernel.py}
   for agent in oracle nop; do
     harbor run -p "$task" -a "$agent" -e docker -n 1
   done
 done
 ```
+
+## Single-GPU Qwen3 training step
+
+Six serial Harbor 0.27.0 trials on CRS 113, one MI355X visible in each container (`0003:00:03.0`, renderD176). Same pinned v26.2 image as above, Transformers 4.55.0. Six other GPUs were busy; these are paired comparisons, not isolated-node peak throughput. Both arms ran the 28-layer, 596,049,920-parameter model on fresh synthetic tokens. All named training tensors were checked after every step, not just a sample of output rows.
+
+| Submission | Seed | Verified steps | Median baseline / candidate (ms) | Speedup | Reward |
+|---|---:|---:|---:|---:|---:|
+| Starter (`nop`) | 1498069265 | 6 | 66.62 / 67.73 | 0.984× | 0.4959 |
+| Starter (`nop`) | 744412278 | 6 | 83.68 / 82.04 | 1.020× | 0.5049 |
+| Batched weight decay (`oracle`) | 1343338255 | 6 | 68.88 / 67.14 | 1.026× | 0.5064 |
+| Batched weight decay (`oracle`) | 169536662 | 6 | 71.86 / 66.41 | 1.082× | 0.5197 |
+| Divide gradients by two before AdamW | 219529616 | 0 | first mismatch: step 1, embedding gradient | — | 0 |
+| Zero the first moment before update 2 | 1019317102 | 1 | first mismatch: step 2, embedding first moment | — | 0 |
+
+The oracle batches only decoupled weight decay, preserving Adam's moment arithmetic. The small timing difference is not a claim of a general speedup. A separate mathematically equivalent control, changing **all** of AdamW to `foreach=True`, failed twice at step 2 on the embedding gradient. To distinguish isolated near-zero outliers from trajectory drift, two more fresh replays measured `||candidate − reference||₂ / ||reference||₂` for each named tensor at every step without stopping at the first mismatch. The largest per-tensor **update-delta** ratios were 9.70% and 7.52%, while the largest relative loss differences were below 0.006%. We retained the strict short-trajectory contract rather than widening tolerances to accept that drift. This is not evidence that foreach AdamW is wrong or would converge worse.
+
+The injected-fault trials used temporary copies of the task with only the oracle submission changed. `python -m unittest discover -s tests -v` in the same image repeats both faults and the passing control on a two-layer CPU Qwen3; it also runs the original kernel regressions.

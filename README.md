@@ -1,6 +1,10 @@
-# Harbor ROCm kernel tasks
+# Harbor ROCm tasks
 
-Independent, single-GPU Harbor tasks for optimizing forward and backward kernels in PyTorch LLMs. Backward tasks use the same backend and flags; forward tasks do not run backward automatically. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
+Independent, single-GPU Harbor tasks for optimizing [a Qwen3 training step](#qwen3-training-step) and forward/backward kernels in PyTorch LLMs.
+
+## Kernel tasks
+
+The ten kernel tasks measure individual operators. Backward tasks use the same backend and flags; forward tasks do not run backward automatically. Each starts with an unimplemented `/work/kernel.py`. The oracle installs a small wrapper around a real Primus-Turbo GPU operator; it doesn't copy a model, build ROCm, or require a local upstream checkout.
 
 | Task | Agent implements | Oracle | Measured PyTorch baseline |
 | --- | --- | --- | --- |
@@ -35,7 +39,18 @@ harbor run -p tasks/llm-gemm -a nop -e docker -n 1
 
 Replace `oracle` with your Harbor coding agent and its model options to train/evaluate a policy. Each task's Compose overlay passes just KFD and the selected render node; do not request Harbor's generic `gpus` resource (Docker may interpret it as an NVIDIA request). Run trials serially per GPU.
 
-## Grading and artifacts
+## Qwen3 training step
+
+[`tasks/qwen3-train-step`](tasks/qwen3-train-step/instruction.md) starts with a **working** `/work/train_step.py`. Optimize six consecutive full-model Qwen3-0.6B updates (596M randomly initialized parameters, no model or dataset download). The task fixes 256 next-token targets per step, SDPA, BF16 autocast, FP32 weights and AdamW. Use the same Docker host and render-device setup as above:
+
+```sh
+harbor run -p tasks/qwen3-train-step -a nop -e docker -n 1
+harbor run -p tasks/qwen3-train-step -a oracle -e docker -n 1
+```
+
+The trusted eager baseline and submission start from identical state and independently advance on the same batches. All six updates are checked at the timed size, including every named gradient, global norm, Adam moments/counters, update and resulting weight. The first two steps warm up the runtime; the four remaining synchronized timings include zeroing gradients, forward, backward and optimizer work. Checks and input preparation are outside timing. `metrics.json` records the seed, first-use timings (not isolated compile times), measured pairs and the first mismatch on failure. A valid `nop` scores near 0.5, **not zero**. This is a short synthetic differential check against the pinned eager implementation, not independent proof of Qwen, long-run convergence or distributed training. See [validation](VALIDATION.md#single-gpu-qwen3-training-step).
+
+## Kernel grading and artifacts
 
 The verifier first runs two fresh correctness checks for **each** shape against an independent reference (higher-precision math rounded to the specified output dtype for numerical kernels; exact token packing and routing masks). It rejects wrong shape, dtype, device, numerical mismatches and input mutation. On success, it runs four warmup pairs and twelve measured pairs per shape, alternating candidate/baseline order on fresh inputs. Device-synchronized wall time includes dispatch and output production, not input generation, reference computation or comparisons. Timed outputs are checked too; returning a cached answer doesn't qualify.
 
@@ -56,8 +71,8 @@ The Dockerfiles pin `rocm/primus:v26.2` by manifest digest. Its published OCI bu
 
 ## Test or add a task
 
-On a CPU machine with PyTorch supporting BF16 `torch._grouped_mm` (e.g. the pinned image), `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
+On a CPU machine with Transformers supporting Qwen3 and PyTorch supporting BF16 `torch._grouped_mm` (tested together in the pinned image), `python -m unittest discover -s tests -v` checks the numerical gates, positive and negative scoring paths and output files on small tensors. It neither executes the Primus GPU oracles nor estimates their performance. Use `oracle` **and** `nop` trials on ROCm for runtime validation.
 
-To add a task, copy a directory under `tasks/`. Update `instruction.md`, `environment/kernel.py`, the upstream wrapper in `solution/solve.sh`, and `tests/workload.py` (shapes, input generator, independent FP32 reference, baseline, tolerance). Keep `tests/verify.py` identical across tasks: each copy must work when Harbor uploads **only** that task's tests. Add a CPU wrong-answer case and run both agents on the intended device before using the rewards.
+To add a kernel task, copy a kernel directory under `tasks/`. Update `instruction.md`, `environment/kernel.py`, the upstream wrapper in `solution/solve.sh`, and `tests/workload.py` (shapes, input generator, independent FP32 reference, baseline, tolerance). Keep `tests/verify.py` identical across kernel tasks: each copy must work when Harbor uploads **only** that task's tests. Add a CPU wrong-answer case and run both agents on the intended device before using the rewards.
 
 For a backward task, `workload.inputs` prepares any saved forward state and the upstream gradient outside timing. Return a tuple of all requested gradients from the same `run(*inputs)` interface; the shared verifier checks each gradient against an independent reference.

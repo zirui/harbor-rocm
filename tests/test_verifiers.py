@@ -53,8 +53,8 @@ def unweighted_swiglu(x, probs):
 class VerifierTests(unittest.TestCase):
     def test_standalone_verifiers_match(self):
         expected = (TASKS / "llm-gemm/tests/verify.py").read_bytes()
-        for task in TASKS.glob("*/task.toml"):
-            self.assertEqual((task.parent / "tests/verify.py").read_bytes(), expected, task)
+        for kernel in TASKS.glob("*/environment/kernel.py"):
+            self.assertEqual((kernel.parents[1] / "tests/verify.py").read_bytes(), expected, kernel)
 
     def test_scoring(self):
         torch.set_num_threads(1)
